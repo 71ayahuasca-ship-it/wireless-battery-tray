@@ -20,8 +20,8 @@ using Windows.Devices.Bluetooth.Advertisement;
 [assembly: AssemblyTitle("Device Battery")]
 [assembly: AssemblyProduct("Device Battery")]
 [assembly: AssemblyDescription("Battery levels of your wireless devices in the taskbar")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.1.1.0")]
+[assembly: AssemblyFileVersion("1.1.1.0")]
 
 namespace DeviceBattery
 {
@@ -969,9 +969,11 @@ namespace DeviceBattery
             }
         }
 
+        List<DeviceState> Visible() { return data.Where(d => d.Connected && IsOn(d)).OrderBy(d => d.Name).ToList(); }
+
         void Apply()
         {
-            var visible = data.Where(d => d.Connected && IsOn(d)).OrderBy(d => d.Name).ToList();
+            var visible = Visible();
             var known = visible.Where(d => d.Percent >= 0).ToList();
             LowBatteryAlert(known);
             int min = known.Count > 0 ? known.Min(d => d.Percent) : -1;
@@ -1039,7 +1041,7 @@ namespace DeviceBattery
         {
             if (!popup.Visible)
             {
-                popup.Data = data; popup.Layout2();
+                popup.Data = Visible(); popup.Layout2();
                 PlacePopup();
                 popup.Show();
                 Refresh();
@@ -1081,9 +1083,9 @@ namespace DeviceBattery
             var p = Cursor.Position;
             if (popup.Bounds.Contains(p)) return;
             var r = IconRect();
-            if (r.HasValue) { var rr = r.Value; rr.Inflate(2, 2); if (rr.Contains(p)) return; }
-            else if (Math.Abs(p.X - lastMove.X) < 12 && Math.Abs(p.Y - lastMove.Y) < 12) return;
-            if ((DateTime.Now - lastMoveAt).TotalMilliseconds < 250) return;
+            if (r.HasValue) { var rr = r.Value; rr.Inflate(6, 6); if (rr.Contains(p)) return; }
+            if (Math.Abs(p.X - lastMove.X) < 16 && Math.Abs(p.Y - lastMove.Y) < 16) return;   // still resting on the icon
+            if ((DateTime.Now - lastMoveAt).TotalMilliseconds < 400) return;                 // time to move up into the popup
             popup.Hide(); hideTimer.Stop(); TrimMemory();
         }
 
