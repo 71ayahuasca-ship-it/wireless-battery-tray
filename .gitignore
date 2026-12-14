@@ -1,0 +1,14 @@
+# build output
+*.exe
+DeviceBattery.exe.config
+dist/
+
+# files the app writes when run with test switches
+/snapshot.png
+/preview.png
+/alert.png
+dump.txt
+mousetest.txt
+regcheck.txt
+notifcheck.txt
+
