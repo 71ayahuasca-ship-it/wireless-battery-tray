@@ -1,0 +1,34 @@
+name: Device report
+description: Tell us whether your mouse, keyboard, headset or speaker works
+title: "[Device] "
+labels: ["device report"]
+body:
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      description: Brand and model, and how it is connected (receiver, cable or Bluetooth)
+      placeholder: Logitech PRO X SUPERLIGHT 2, Lightspeed receiver
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Does the app show its battery?
+      options:
+        - "Yes, and it matches the brand's own app"
+        - "Yes, but the number is different"
+        - "It is listed but shows no battery"
+        - "It is not listed"
+    validations:
+      required: true
+  - type: input
+    id: official
+    attributes:
+      label: Battery shown by the brand's own app (G HUB, Synapse, GG ...)
+  - type: textarea
+    id: report
+    attributes:
+      label: Device report
+      description: Right-click the tray icon, choose "Save device report", and paste the text here. It contains device names (you may edit out personal ones) but no serial numbers or addresses.
+      render: text

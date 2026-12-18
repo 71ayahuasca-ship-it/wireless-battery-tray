@@ -19,15 +19,35 @@ when one drops to 10%.
 
 ## Supported devices
 
+**Tested on real hardware**
+
 | Device | How the battery is read |
 |---|---|
 | Bluetooth mice, keyboards, headphones | Battery level that Windows already gets from the device |
-| Apple AirPods / Beats | Apple's Bluetooth broadcast (left, right and case) |
-| Sony DualSense (PS5) controller | Its own HID input report (Bluetooth or USB) |
-| Logitech G733 headset | Logitech HID++ over the receiver (voltage → %) |
-| Lenovo Legion M600s mouse | Bluetooth, or its 2.4 GHz receiver (command `0x0B`) |
+| Apple AirPods | Apple's Bluetooth broadcast (left, right and case) |
+| Sony DualSense (PS5) controller | Its own HID report over Bluetooth |
+| Logitech G733 headset | HID++ over the receiver (voltage → %) |
+| Lenovo Legion M600s mouse | Bluetooth, or its 2.4 GHz receiver |
 
-Some devices never report their battery to Windows. Those show as connected without a percentage.
+**Should work, not yet tested on real hardware** — written from documented protocols and checked against simulated devices. Please [open a device report](../../issues/new?template=device-report.yml) to say whether yours works, and attach the text from right-click → **Save device report**.
+
+| Brand | Devices |
+|---|---|
+| Logitech | Any HID++ mouse or keyboard on a Unifying, Bolt, Nano or Lightspeed receiver, including PRO X SUPERLIGHT / SUPERLIGHT 2, G903, G703, G502 Lightspeed, G915 and MX; HID++ USB headsets such as PRO X Wireless and G935 |
+| Razer | Viper Ultimate / V2 Pro / V3 Pro / V4 Pro, DeathAdder V2 Pro / V3 Pro / V4 Pro, Basilisk Ultimate / V3 Pro / X HyperSpeed, Naga Pro / V2, Cobra Pro, Orochi V2, Pro Click, Mamba, Lancehead; BlackWidow V3 / V4 and DeathStalker V2 Pro wireless keyboards |
+| SteelSeries | Aerox 3 / 5 / 9, Prime and Prime Mini Wireless, Rival 3 and 650 Wireless; Arctis 1, 7, 9, Nova 5, Nova 7, Nova Pro Wireless |
+| HyperX | Pulsefire Haste Wireless, Haste 2, Haste 2 Core; Cloud II Wireless (HP version), Cloud Alpha Wireless |
+| VXE, ATK, Kysona, Pulsar, Hitscan | Mice whose receiver uses the shared Compx protocol |
+| Glorious | Model O, O-, D, D-, O 2 and D 2 PRO Wireless |
+| Corsair | Void, Void Pro and Void Elite Wireless headsets |
+| Ultimate Ears | BOOM 3, MEGABOOM 3 (battery from the speaker's Bluetooth broadcast) |
+
+**Not supported:** Corsair mice and keyboards, ASUS ROG, Keychron receivers and other brands not listed. There is no common
+battery standard for 2.4 GHz receivers, so every brand needs its own code. Some Bluetooth devices also never report a battery;
+they show as connected without a percentage.
+
+The app only asks listed devices for their status. It never changes settings and never probes brands it does not know.
+A sleeping mouse or keyboard shows its last reading for up to 30 minutes.
 
 ## Install
 
@@ -46,7 +66,7 @@ build.bat          :: builds DeviceBattery.exe here
 build.bat dist     :: builds into dist\ for sharing
 ```
 
-`make-icon.ps1` regenerates `app.ico`.
+`make-icon.ps1` regenerates `app.ico`. `tests\run.bat` runs the receiver code against simulated devices.
 
 Useful command-line switches:
 
@@ -54,6 +74,7 @@ Useful command-line switches:
 |---|---|
 | `--snapshot` | Saves the popup with live readings to `snapshot.png` |
 | `--dump` | Writes every known device and its reading to `dump.txt` |
+| `--report file.txt` | Same as *Save device report*: what each receiver was asked and answered |
 | `--alerttest` | Shows a sample low-battery alert for 10 seconds |
 | `--preview` | Renders the popup with sample data to `preview.png` |
 
@@ -64,9 +85,15 @@ Settings live under `HKCU\Software\DeviceBattery`.
 
 ## Credits
 
-The Legion receiver battery command comes from
-[Keksuccino/Legion-M600-Manager-MacOS](https://github.com/Keksuccino/Legion-M600-Manager-MacOS) (protocol notes).
-The AirPods broadcast layout follows the community-documented Apple "proximity pairing" message.
+Protocol knowledge comes from these projects; the code here is written separately.
+
+- Logitech HID++: [Solaar](https://github.com/pwr-Solaar/Solaar) and the Linux `hid-logitech-hidpp` driver
+- Razer: [OpenRazer](https://github.com/openrazer/openrazer)
+- SteelSeries mice: [rivalcfg](https://github.com/flozz/rivalcfg); headsets: [HeadsetControl](https://github.com/Sapd/HeadsetControl)
+- Corsair Void: the Linux `hid-corsair-void` driver
+- HyperX, Compx and Glorious: [BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) and [mow](https://github.com/korkje/mow)
+- Ultimate Ears: [pyueboom](https://github.com/milliamp/pyueboom)
+- Legion receiver: [Legion-M600-Manager-MacOS](https://github.com/Keksuccino/Legion-M600-Manager-MacOS)
 
 ## License
 

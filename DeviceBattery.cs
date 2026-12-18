@@ -1,4 +1,4 @@
-﻿// Device Battery tray app — Legion mouse, AirPods, Logitech G733
+﻿// Device Battery tray app — popup, tray icon, Bluetooth devices, AirPods, G733, Legion (other receivers: Dongles.cs)
 // Build: build.bat  (uses the .NET Framework compiler that ships with Windows)
 using System;
 using System.Collections.Generic;
@@ -20,8 +20,8 @@ using Windows.Devices.Bluetooth.Advertisement;
 [assembly: AssemblyTitle("Device Battery")]
 [assembly: AssemblyProduct("Device Battery")]
 [assembly: AssemblyDescription("Battery levels of your wireless devices in the taskbar")]
-[assembly: AssemblyVersion("1.1.1.0")]
-[assembly: AssemblyFileVersion("1.1.1.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace DeviceBattery
 {
@@ -114,6 +114,7 @@ namespace DeviceBattery
         public int AppleModel = -1;   // AirPods / Beats: battery comes from Bluetooth broadcasts
         public bool IsPhone;
         public bool SonyPad;      // DualSense: battery read from its own HID reports
+        public bool UeSpeaker;    // Ultimate Ears BOOM / MEGABOOM: battery is in its Bluetooth broadcasts
     }
 
     static class BtDevices
@@ -142,8 +143,10 @@ namespace DeviceBattery
                 var am = all.Select(i => Regex.Match(i, @"VID&0001004C_PID&([0-9A-F]{4})\\.*" + d.Mac, RegexOptions.IgnoreCase)).FirstOrDefault(x => x.Success);
                 if (am != null && Regex.IsMatch(n, "pod|beats")) d.AppleModel = Convert.ToInt32(am.Groups[1].Value, 16);
                 d.SonyPad = all.Any(i => i.IndexOf("VID&0002054C", StringComparison.OrdinalIgnoreCase) >= 0 && i.IndexOf(d.Mac, StringComparison.OrdinalIgnoreCase) >= 0);
+                d.UeSpeaker = UeSpeakers.Is(d.Name, d.Mac);
                 string cls = string.Join(",", hid.Where(h => h.IndexOf(d.Mac, StringComparison.OrdinalIgnoreCase) >= 0).Select(h => DevProps.Class(h)));
-                if (cls.Contains("Mouse") || Regex.IsMatch(n, @"mouse|\bm\d{3}|\bmx ")) d.Glyph = Glyphs.Mouse;
+                if (d.UeSpeaker) d.Glyph = Glyphs.Speaker;
+                else if (cls.Contains("Mouse") || Regex.IsMatch(n, @"mouse|\bm\d{3}|\bmx ")) d.Glyph = Glyphs.Mouse;
                 else if (cls.Contains("Keyboard") || Regex.IsMatch(n, "keyboard|keys")) d.Glyph = Glyphs.Keyboard;
                 else if (Regex.IsMatch(n, "dualsense|dualshock|controller|xbox|gamepad|joy")) d.Glyph = Glyphs.Pad;
                 else if (d.IsPhone) d.Glyph = Glyphs.Phone;
@@ -168,6 +171,68 @@ namespace DeviceBattery
             return st;
         }
 
+    }
+
+    // ------------------------------------------ Ultimate Ears BOOM / MEGABOOM
+    // Broadcast with company id 0x0003: [2] = battery %, [4] = power state, [12..17] = speaker address.
+    static class UeSpeakers
+    {
+        static BluetoothLEAdvertisementWatcher watcher;
+        static readonly Dictionary<string, KeyValuePair<DateTime, int>> seen = new Dictionary<string, KeyValuePair<DateTime, int>>();
+        public static bool JustStarted;
+
+        public static bool Is(string name, string mac)
+        {
+            return mac.StartsWith("C0288D", StringComparison.OrdinalIgnoreCase)
+                || Regex.IsMatch(name, @"\b(mega|wonder|hyper|epic)?boom\b|ultimate ears", RegexOptions.IgnoreCase);
+        }
+
+        // listens only while such a speaker is connected
+        public static void Listen(bool on)
+        {
+            if (on == (watcher != null)) return;
+            try
+            {
+                if (!on) { var w = watcher; watcher = null; w.Received -= OnAdv; w.Stop(); return; }
+                var n = new BluetoothLEAdvertisementWatcher();
+                n.ScanningMode = BluetoothLEScanningMode.Passive;
+                var mf = new BluetoothLEManufacturerData(); mf.CompanyId = 0x0003;
+                n.AdvertisementFilter.Advertisement.ManufacturerData.Add(mf);
+                n.Received += OnAdv;
+                n.Start();
+                watcher = n; JustStarted = true;
+            }
+            catch { watcher = null; }
+        }
+
+        static void OnAdv(BluetoothLEAdvertisementWatcher w, BluetoothLEAdvertisementReceivedEventArgs a)
+        {
+            try
+            {
+                foreach (var md in a.Advertisement.ManufacturerData)
+                {
+                    if (md.CompanyId != 0x0003) continue;
+                    var rd = Windows.Storage.Streams.DataReader.FromBuffer(md.Data); byte[] p = new byte[rd.UnconsumedBufferLength]; rd.ReadBytes(p);
+                    Feed(p);
+                }
+            }
+            catch { }
+        }
+
+        public static string Heard = "";          // for the device report; the addresses in the packet are left out
+        public static void Feed(byte[] p)
+        {
+            if (Heard.Length < 600) Heard += "  " + p.Length + " bytes: " + BitConverter.ToString(p, 0, Math.Min(6, p.Length)).Replace('-', ' ') + "\r\n";
+            if (p.Length < 18 || p[2] > 100) return;
+            string mac = string.Concat(p.Skip(12).Take(6).Select(b => b.ToString("X2")));
+            lock (seen) seen[mac] = new KeyValuePair<DateTime, int>(DateTime.Now, p[2]);
+        }
+
+        public static int Battery(string mac)
+        {
+            KeyValuePair<DateTime, int> v;
+            lock (seen) return seen.TryGetValue(mac, out v) && (DateTime.Now - v.Key).TotalMinutes < 30 ? v.Value : -1;
+        }
     }
 
     // ----------------------------------------------------------------- AirPods
@@ -298,7 +363,7 @@ namespace DeviceBattery
         static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string n, uint access, uint share, IntPtr sa, uint disp, uint flags, IntPtr t);
 
 
-        static readonly ushort[] HeadsetPids = { 0x0AB5, 0x0AFE, 0x0AFF, 0x0B3A };   // G733 receivers seen so far
+        static readonly ushort[] HeadsetPids = { 0x0AB5, 0x0AFE, 0x0AFF, 0x0B1F, 0x0B3A };   // G733 receivers seen so far
         static readonly Dictionary<string, int> featCache = new Dictionary<string, int>();
 
         public static List<string> Paths(Func<string, bool> keep)
@@ -333,7 +398,7 @@ namespace DeviceBattery
 
         public static bool Known()
         {
-            return DevProps.Ids("USB").Any(i => Regex.IsMatch(i, @"^USB\\VID_046D&PID_(0AB5|0AFE|0B3A)\\", RegexOptions.IgnoreCase));
+            return DevProps.Ids("USB").Any(i => Regex.IsMatch(i, @"^USB\\VID_046D&PID_(0AB5|0AFE|0AFF|0B1F|0B3A)\\", RegexOptions.IgnoreCase));
         }
 
         public static DeviceState Read()
@@ -820,6 +885,7 @@ namespace DeviceBattery
             devMenu.DropDown.Closing += (s, e) => { if (e.CloseReason == ToolStripDropDownCloseReason.ItemClicked) e.Cancel = true; };
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Refresh", null, (s, e) => Refresh());
+            menu.Items.Add("Save device report", null, (s, e) => SaveReport());
             var startup = new ToolStripMenuItem("Start with Windows") { Checked = IsStartup() };
             startup.Click += (s, e) => { SetStartup(!startup.Checked); startup.Checked = IsStartup(); };
             menu.Items.Add(startup);
@@ -852,7 +918,7 @@ namespace DeviceBattery
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 var list = Collect(pods);
-                bool again = false;
+                bool again = UeSpeakers.JustStarted; UeSpeakers.JustStarted = false;
                 lock (pods) foreach (var r in pods.Values) if (r.JustStarted) { r.JustStarted = false; again = true; }
                 ui.Post(__ =>
                 {
@@ -863,10 +929,26 @@ namespace DeviceBattery
             });
         }
 
+        // a separate process writes the report, then Notepad shows it
+        void SaveReport()
+        {
+            string file = Path.Combine(Path.GetTempPath(), "device-battery-report.txt");
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    using (var p = System.Diagnostics.Process.Start(Exe, "--report \"" + file + "\"")) p.WaitForExit(60000);
+                    if (File.Exists(file)) System.Diagnostics.Process.Start("notepad.exe", "\"" + file + "\"");
+                }
+                catch { }
+            });
+        }
+
         // reads every known device once (also used by --snapshot)
         public static List<DeviceState> Collect(Dictionary<string, AirPodsReader> pods)
         {
                 var list = new List<DeviceState>();
+                bool ueOn = false;
                 try
                 {
                     foreach (var d in BtDevices.List())
@@ -878,6 +960,13 @@ namespace DeviceBattery
                             else
                             {
                                 s = BtDevices.Read(d);
+                                if (d.UeSpeaker && s.Connected)
+                                {
+                                    ueOn = true;
+                                    int ub = UeSpeakers.Battery(d.Mac);
+                                    if (ub >= 0) { s.Percent = ub; s.Note = ""; }
+                                    else if (s.Percent < 0) s.Note = "Waiting for the speaker's battery broadcast";
+                                }
                                 if (d.SonyPad && s.Connected)
                                 {
                                     bool c; int p = DualSenseReader.Read(true, out c);
@@ -892,7 +981,9 @@ namespace DeviceBattery
                     }
                 }
                 catch { }
+                try { UeSpeakers.Listen(ueOn); } catch { }
                 try { if (G733Reader.Known()) list.Add(G733Reader.Read()); } catch { }
+                try { list.AddRange(Dongles.Read()); } catch { }
                 try { list.AddRange(LegionReceiver.Read()); } catch { }
                 try
                 {
@@ -1161,6 +1252,7 @@ namespace DeviceBattery
         static void Main(string[] args)
         {
             if (args.Length > 0 && args[0] == "--dump") { Dump(); return; }
+            if (args.Length > 1 && args[0] == "--report") { Report(args[1]); return; }
             if (args.Length > 0 && args[0] == "--preview") { Preview(); return; }
             if (args.Length > 0 && args[0] == "--snapshot") { Snapshot(); return; }
             if (args.Length > 0 && args[0] == "--alerttest")      // shows a sample alert on screen for 10 s
@@ -1224,12 +1316,35 @@ namespace DeviceBattery
             using (var bmp = new Bitmap(p.Width, p.Height)) { p.DrawToBitmap(bmp, new Rectangle(0, 0, p.Width, p.Height)); bmp.Save(Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "snapshot.png")); }
         }
 
+        // what "Save device report" writes
+        static void Report(string file)
+        {
+            try { File.Delete(file); } catch { }
+            var sb = new StringBuilder("Device Battery " + Assembly.GetExecutingAssembly().GetName().Version + "  ·  " + Environment.OSVersion.Version + "  ·  " + DateTime.Now.ToString("yyyy-MM-dd HH:mm") + "\r\n\r\n");
+            try { sb.Append(Dongles.Report()); } catch (Exception e) { sb.AppendLine("receivers failed: " + e.Message); }
+            try
+            {
+                UeSpeakers.Listen(true); Thread.Sleep(12000);
+                sb.AppendLine("\r\nBluetooth devices:");
+                foreach (var b in BtDevices.List())
+                {
+                    var d = BtDevices.Read(b);
+                    sb.AppendLine("  " + b.Name + "  connected=" + d.Connected + "  battery=" + d.Percent + (b.UeSpeaker ? "  UE broadcast=" + UeSpeakers.Battery(b.Mac) : ""));
+                }
+                UeSpeakers.Listen(false);
+                sb.AppendLine("\r\nUE speaker broadcasts heard:\r\n" + (UeSpeakers.Heard.Length > 0 ? UeSpeakers.Heard : "  none"));
+            }
+            catch (Exception e) { sb.AppendLine("Bluetooth failed: " + e.Message); }
+            File.WriteAllText(file, sb.ToString(), new UTF8Encoding(true));
+        }
+
         // console check:  DeviceBattery.exe --dump
         static void Dump()
         {
             var sb = new StringBuilder();
             Action<DeviceState, BtDevice> w = (d, b) => sb.AppendLine(string.Format("{0,-28} connected={1,-5} pct={2,4} chg={3,-5} L={4} R={5} C={6} default={7,-5} glyph={8:X4} apple={9:X}  {10}",
                 d.Name, d.Connected, d.Percent, d.Charging, d.Left, d.Right, d.Case, b == null || !b.IsPhone, b == null ? 0 : (int)b.Glyph[0], b == null ? 0 : b.AppleModel, d.Note));
+            foreach (var d in Dongles.Read()) w(d, null);
             var list = BtDevices.List();
             var readers = new Dictionary<BtDevice, AirPodsReader>();
             foreach (var b in list.Where(x => x.AppleModel > 0)) { var r = new AirPodsReader(b.Ids[0], b.AppleModel, b.Name); r.Start(); readers[b] = r; }
