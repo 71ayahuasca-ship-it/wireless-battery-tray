@@ -20,8 +20,8 @@ using Windows.Devices.Bluetooth.Advertisement;
 [assembly: AssemblyTitle("Device Battery")]
 [assembly: AssemblyProduct("Device Battery")]
 [assembly: AssemblyDescription("Battery levels of your wireless devices in the taskbar")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyFileVersion("1.2.1.0")]
 
 namespace DeviceBattery
 {
@@ -168,6 +168,7 @@ namespace DeviceBattery
                     if (b >= 0) st.Percent = Math.Max(st.Percent, b);
                 }
             if (st.Connected && st.Percent < 0) st.Note = "This device does not report its battery to Windows";
+            else if (st.Connected && (d.Glyph == Glyphs.Mouse || d.Glyph == Glyphs.Keyboard)) st.Note = "Bluetooth";     // these can also be on a receiver
             return st;
         }
 
@@ -544,8 +545,9 @@ namespace DeviceBattery
     }
 
     // ------------------------------------------- Lenovo Legion 2.4 GHz receiver
-    // Config interface (MI_02, 64-byte reports). Command 0x0B returns:
-    //   [0]=report id 0, [1]=0x0B, [3..4]=millivolts (little-endian), [5]=battery %
+    // Config interface (MI_02, 64-byte reports). Replies, without the report id:
+    //   0x0E: [2] = mouse is linked to this receiver
+    //   0x0B: [2..3] = millivolts (little-endian), [4] = battery %
     static class LegionReceiver
     {
         static readonly Dictionary<string, string> Models = new Dictionary<string, string>
@@ -553,9 +555,6 @@ namespace DeviceBattery
             { "6135", "Legion M600s Mouse" },
             { "60e5", "Legion M600 Mouse" },
         };
-
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string n, uint access, uint share, IntPtr sa, uint disp, uint flags, IntPtr t);
 
         static string Pid(string path)
         {
@@ -568,44 +567,32 @@ namespace DeviceBattery
             var res = new List<DeviceState>();
             foreach (var path in G733Reader.Paths(p => Pid(p) != null))
             {
-                string pid = Pid(path);
-                var st = new DeviceState { Key = "legion:" + pid, Name = Models[pid] + " (2.4 GHz)", Glyph = Glyphs.Mouse, Connected = true };
-                try
-                {
-                    using (var h = CreateFileW(path, 0xC0000000, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero))
-                    {
-                        if (!h.IsInvalid)
-                            using (var fs = new FileStream(h, FileAccess.ReadWrite, 1, true))
-                            {
-                                for (int attempt = 0; attempt < 2 && st.Percent < 0; attempt++)
-                                {
-                                    var msg = new byte[65]; msg[1] = 0x0B;
-                                    fs.Write(msg, 0, msg.Length);
-                                    var buf = new byte[65];
-                                    var end = DateTime.Now.AddMilliseconds(800);
-                                    while (DateTime.Now < end)
-                                    {
-                                        var ar = fs.BeginRead(buf, 0, buf.Length, null, null);
-                                        if (!ar.AsyncWaitHandle.WaitOne(end - DateTime.Now)) break;
-                                        if (fs.EndRead(ar) < 6 || buf[1] != 0x0B) continue;
-                                        int mv = buf[3] | (buf[4] << 8);
-                                        if (mv == 0) break;                      // mouse asleep / out of range
-                                        st.Percent = Math.Min(100, (int)buf[5]);
-                                        st.Note = mv + " mV";
-                                        break;
-                                    }
-                                }
-                            }
-                    }
-                }
+                IHidPort port = null;
+                try { port = HidPort.Open(new HidColl { Path = path, In = 65, Out = 65 }, false); res.Add(Read(port, Pid(path))); }
                 catch { }
-                if (st.Percent < 0) st.Note = "Mouse is asleep or out of range";
-                res.Add(st);
+                finally { if (port != null) port.Dispose(); }
             }
             return res;
         }
-    }
 
+        public static DeviceState Read(IHidPort port, string pid)
+        {
+            var st = Dongles.Make("legion:" + pid, Models[pid], Glyphs.Mouse);
+            // without this check a mouse that moved to Bluetooth would still look connected here
+            var link = port == null ? null : Dongles.Ask(port, new byte[] { 0, 0x0E }, 500, r => r.Length > 2 && r[0] == 0x0E);
+            if (port == null || (link != null && link[2] == 0)) return Dongles.Silent(st);
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                var r = Dongles.Ask(port, new byte[] { 0, 0x0B }, 800, x => x.Length > 4 && x[0] == 0x0B);
+                int mv = r == null ? 0 : r[2] | (r[3] << 8);
+                if (mv == 0) continue;                   // mouse asleep
+                st.Percent = Math.Min(100, (int)r[4]);
+                st.Note += "  ·  " + mv + " mV";
+                return st;
+            }
+            return Dongles.Silent(st);
+        }
+    }
     // --------------------------------------------------------------- DualSense
     static class DualSenseReader
     {
@@ -983,8 +970,10 @@ namespace DeviceBattery
                 catch { }
                 try { UeSpeakers.Listen(ueOn); } catch { }
                 try { if (G733Reader.Known()) list.Add(G733Reader.Read()); } catch { }
-                try { list.AddRange(Dongles.Read()); } catch { }
-                try { list.AddRange(LegionReceiver.Read()); } catch { }
+                var dongles = new List<DeviceState>();
+                try { dongles.AddRange(Dongles.Read()); } catch { }
+                try { foreach (var l in LegionReceiver.Read()) { Dongles.Remember(l, DateTime.Now); dongles.Add(l); } } catch { }
+                list.AddRange(Dongles.NotOnBluetooth(dongles, list));
                 try
                 {
                     if (DualSenseReader.UsbPresent())
@@ -1345,6 +1334,7 @@ namespace DeviceBattery
             Action<DeviceState, BtDevice> w = (d, b) => sb.AppendLine(string.Format("{0,-28} connected={1,-5} pct={2,4} chg={3,-5} L={4} R={5} C={6} default={7,-5} glyph={8:X4} apple={9:X}  {10}",
                 d.Name, d.Connected, d.Percent, d.Charging, d.Left, d.Right, d.Case, b == null || !b.IsPhone, b == null ? 0 : (int)b.Glyph[0], b == null ? 0 : b.AppleModel, d.Note));
             foreach (var d in Dongles.Read()) w(d, null);
+            foreach (var d in LegionReceiver.Read()) w(d, null);
             var list = BtDevices.List();
             var readers = new Dictionary<BtDevice, AirPodsReader>();
             foreach (var b in list.Where(x => x.AppleModel > 0)) { var r = new AirPodsReader(b.Ids[0], b.AppleModel, b.Name); r.Start(); readers[b] = r; }

@@ -182,6 +182,17 @@ namespace DeviceBattery
             return res;
         }
 
+        // A mouse with both radios uses one at a time: while it is on Bluetooth, its receiver row is left out.
+        public static List<DeviceState> NotOnBluetooth(List<DeviceState> dongles, List<DeviceState> others)
+        {
+            var bt = others.Where(o => o.Connected && o.Key.StartsWith("bt:")).Select(o => Model(o.Name)).Where(n => n.Length >= 4).ToList();
+            return dongles.Where(d => !bt.Any(n => n == Model(d.Name))).ToList();
+        }
+        static string Model(string name)
+        {
+            return Regex.Replace(name.ToLowerInvariant(), @"logitech|logi\b|razer|steelseries|hyperx|wireless|mouse|keyboard|[^a-z0-9]", "");
+        }
+
         // a sleeping mouse does not answer, so its last reading is shown for a while
         public static void Remember(DeviceState d, DateTime now)
         {

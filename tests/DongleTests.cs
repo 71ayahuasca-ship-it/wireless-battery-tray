@@ -133,6 +133,17 @@ namespace DeviceBattery
                 var b = Dongles.Silent(Dongles.Make("t", "t", "")); Dongles.Remember(b, now); Check("last reading expires after 30 minutes", b.Percent == -1 && !b.Connected);
             }
 
+            {   // Legion: linked, then moved to Bluetooth while the receiver keeps its old reading
+                bool linked = true;
+                Func<FakePort> rx = () => new FakePort { Answer = m => m[1] == 0x0E ? new[] { B(65, 0, 0x0E, 1, linked ? 1 : 0) } : m[1] == 0x0B ? new[] { B(65, 0, 0x0B, 1, 3995 & 255, 3995 >> 8, 80) } : null };
+                var a = LegionReceiver.Read(rx(), "6135"); Check("Legion on its receiver", a.Connected && a.Percent == 80 && a.Note.Contains("3995") && a.Note.Contains("receiver"), Show(new[] { a }));
+                linked = false; var b = LegionReceiver.Read(rx(), "6135"); Check("Legion not linked to its receiver", !b.Connected && b.Percent < 0, Show(new[] { b }));
+                var bt = new DeviceState { Key = "bt:1", Name = "Legion M600s Mouse", Connected = true, Percent = 79 };
+                Check("on Bluetooth: only the Bluetooth row", Dongles.NotOnBluetooth(new List<DeviceState> { a }, new List<DeviceState> { bt }).Count == 0);
+                bt.Connected = false; Check("Bluetooth off: the receiver row stays", Dongles.NotOnBluetooth(new List<DeviceState> { a }, new List<DeviceState> { bt }).Count == 1);
+                var other = new DeviceState { Key = "bt:2", Name = "LOGI M240", Connected = true }; Check("another Bluetooth mouse hides nothing", Dongles.NotOnBluetooth(new List<DeviceState> { a }, new List<DeviceState> { other }).Count == 1);
+            }
+
             // real hardware: every Logitech device that is plugged in must answer or be skipped without an error
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var real = HidList.Scan(new[] { 0x046D, 0x1532, 0x1038, 0x1B1C, 0x03F0, 0x3554, 0x373B, 0x3710, 0x258A, 0x3770 });
