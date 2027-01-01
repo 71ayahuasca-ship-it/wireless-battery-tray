@@ -144,6 +144,20 @@ namespace DeviceBattery
                 var other = new DeviceState { Key = "bt:2", Name = "LOGI M240", Connected = true }; Check("another Bluetooth mouse hides nothing", Dongles.NotOnBluetooth(new List<DeviceState> { a }, new List<DeviceState> { other }).Count == 1);
             }
 
+            {   // G733: pairs G HUB logged for a 0AFE headset on battery
+                int worst = 0;
+                foreach (var x in new[] { new[] { 3768, 51 }, new[] { 3771, 52 }, new[] { 3775, 54 }, new[] { 3781, 59 }, new[] { 3790, 66 }, new[] { 3798, 71 }, new[] { 3800, 73 }, new[] { 3811, 78 } })
+                { var s = new DeviceState(); G733Reader.FromAdc(s, x[0], false, 0x0AFE, -1); worst = Math.Max(worst, Math.Abs(s.Percent - x[1])); }
+                Check("G733 within 1% of G HUB", worst <= 1, "worst " + worst);
+                var a = new DeviceState(); G733Reader.FromAdc(a, 3800, false, 0x0AFE, -1);
+                var c = new DeviceState(); G733Reader.FromAdc(c, 3990, true, 0x0AFE, -1); Check("G733 charging keeps the level from before", c.Charging && c.Percent == a.Percent, Show(new[] { c }));
+                c = new DeviceState(); G733Reader.FromAdc(c, 3999, true, 0x0AFE, 12); Check("G733 charging: own reading wins over G HUB's", c.Percent == a.Percent, Show(new[] { c }));
+                Func<string, string, bool, string> e = (pct, min, chg) => "\"battery/g733/percentage\": {\n " + (chg ? "\"isCharging\": true,\n " : "") + "\"millivolts\": 3788,\n \"percentage\": " + pct + ",\n \"time\": \"2027-01-01T06:" + min + ":00Z\"\n}";
+                string log = new string('x', 65500) + e("73", "15", false) + new string('y', 90000) + e("60", "05", false) + e("99.99", "18", true);
+                int p = -1; DateTime w = DateTime.MinValue; G733Reader.Newest(new System.IO.MemoryStream(System.Text.Encoding.ASCII.GetBytes(log)), ref p, ref w);
+                Check("G HUB log: newest on-battery entry, also across blocks", p == 73, "got " + p);
+            }
+
             // real hardware: every Logitech device that is plugged in must answer or be skipped without an error
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var real = HidList.Scan(new[] { 0x046D, 0x1532, 0x1038, 0x1B1C, 0x03F0, 0x3554, 0x373B, 0x3710, 0x258A, 0x3770 });

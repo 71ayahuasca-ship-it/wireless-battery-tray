@@ -20,8 +20,8 @@ using Windows.Devices.Bluetooth.Advertisement;
 [assembly: AssemblyTitle("Device Battery")]
 [assembly: AssemblyProduct("Device Battery")]
 [assembly: AssemblyDescription("Battery levels of your wireless devices in the taskbar")]
-[assembly: AssemblyVersion("1.2.1.0")]
-[assembly: AssemblyFileVersion("1.2.1.0")]
+[assembly: AssemblyVersion("1.2.2.0")]
+[assembly: AssemblyFileVersion("1.2.2.0")]
 
 namespace DeviceBattery
 {
@@ -422,7 +422,7 @@ namespace DeviceBattery
                         IntPtr pp; if (!HidD_GetPreparsedData(h, out pp)) continue;
                         var caps = new HIDP_CAPS(); HidP_GetCaps(pp, ref caps); HidD_FreePreparsedData(pp);
                         if (caps.UsagePage < 0xFF00 || caps.OutputReportByteLength != 20) continue;   // HID++ long report collection
-                        if (QueryHidpp(h, path, caps.InputReportByteLength, st)) return st;
+                        if (QueryHidpp(h, path, caps.InputReportByteLength, at.ProductID, st)) return st;
                     }
                 }
             }
@@ -433,14 +433,14 @@ namespace DeviceBattery
             if (dongle)
             {
                 st.Connected = true;
-                if (fromGhub && (DateTime.Now - when).TotalMinutes < 15) { st.Percent = ghub; st.Note = "from G HUB"; }
+                if (fromGhub && (DateTime.Now - when).TotalMinutes < 2) { st.Percent = ghub; st.Note = "from G HUB"; }
                 else st.Note = "Headset is off or out of range";
             }
             else st.Note = "Receiver not plugged in";
             return st;
         }
 
-        static bool QueryHidpp(Microsoft.Win32.SafeHandles.SafeFileHandle h, string path, int inLen, DeviceState st)
+        static bool QueryHidpp(Microsoft.Win32.SafeHandles.SafeFileHandle h, string path, int inLen, int pid, DeviceState st)
         {
             using (var fs = new FileStream(h, FileAccess.ReadWrite, 64, true))
             {
@@ -465,11 +465,10 @@ namespace DeviceBattery
                     else
                     {
                         int mv = (resp[4] << 8) | resp[5];
-                        st.Charging = (resp[6] & 0x02) != 0;   // 1 = on battery, 3 = charging
-                        st.Percent = VoltToPct(mv); st.Approx = true;
-                        int g; DateTime when;
-                        if (GHub(out g, out when) && (DateTime.Now - when).TotalMinutes < 15) { st.Percent = g; st.Approx = false; }
-                        st.Note = mv + " mV";
+                        bool chg = (resp[6] & 0x02) != 0;      // 1 = on battery, 3 = charging
+                        int g = -1; DateTime when;
+                        if (chg && (!GHub(out g, out when) || (DateTime.Now - when).TotalHours > 12)) g = -1;
+                        FromAdc(st, mv, chg, pid, g);
                     }
                     if (st.Percent > 100) st.Percent = 100;
                     return true;
@@ -499,48 +498,67 @@ namespace DeviceBattery
             return null;
         }
 
-        // curve fitted to what G HUB reports for this headset (≈3975 mV full)
-        static readonly int[,] curve = { { 3975, 100 }, { 3920, 90 }, { 3860, 75 }, { 3800, 55 }, { 3750, 38 }, { 3718, 28 }, { 3680, 18 }, { 3630, 10 }, { 3560, 4 }, { 3450, 0 } };
-        static int VoltToPct(int mv)
+        // millivolts at 100, 95, 90 ... 5, 1 percent, on battery. The two G733 versions have different cells;
+        // the 0AFE table is within 1% of what G HUB shows, 0AB5 is not checked on hardware.
+        static readonly int[] Volts0AFE = { 3871, 3850, 3836, 3825, 3814, 3805, 3797, 3790, 3783, 3777, 3768, 3755, 3745, 3736, 3725, 3709, 3688, 3683, 3678, 3626, 3506 };
+        static readonly int[] Volts0AB5 = { 4175, 4127, 4086, 4054, 4001, 3968, 3944, 3914, 3875, 3840, 3818, 3800, 3783, 3771, 3759, 3744, 3725, 3695, 3675, 3630, 3428 };
+        static int lastOnBattery = -1;
+
+        // While charging the voltage is nearly the same at every level, so it cannot give a percentage (G HUB tries
+        // and jumps from 73% to 100% within minutes). Show the last level on battery: ours, else the one G HUB saved.
+        public static void FromAdc(DeviceState st, int mv, bool charging, int pid, int ghub)
         {
-            if (mv >= curve[0, 0]) return 100;
-            for (int i = 1; i < curve.GetLength(0); i++)
-                if (mv >= curve[i, 0])
-                {
-                    double t = (double)(mv - curve[i, 0]) / (curve[i - 1, 0] - curve[i, 0]);
-                    return (int)Math.Round(curve[i, 1] + t * (curve[i - 1, 1] - curve[i, 1]));
-                }
-            return 0;
+            st.Charging = charging; st.Note = mv + " mV";
+            if (!charging) { st.Percent = lastOnBattery = Logitech.FromVolts(mv, pid == 0x0AB5 ? Volts0AB5 : Volts0AFE); st.Approx = true; }
+            else
+            {
+                if (lastOnBattery < 0) lastOnBattery = ghub;
+                st.Percent = lastOnBattery; st.Approx = lastOnBattery >= 0;
+                st.Note = lastOnBattery >= 0 ? "Charging  ·  level before charging" : "Charging  ·  level shows after unplugging";
+            }
         }
 
-        // G HUB keeps "battery/g733/percentage" in its settings.db
-        static DateTime ghStamp; static int ghPct = -1; static DateTime ghWhen;
+        // G HUB keeps "battery/g733/percentage" in its settings.db; new values sit in settings.db-wal until G HUB merges them
+        static DateTime ghRead; static int ghPct = -1; static DateTime ghWhen;
         public static bool GHub(out int pct, out DateTime when)
         {
-            pct = -1; when = DateTime.MinValue;
-            try
+            if ((DateTime.Now - ghRead).TotalSeconds > 20)
             {
+                ghRead = DateTime.Now; ghPct = -1; ghWhen = DateTime.MinValue;
                 string db = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LGHUB", "settings.db");
-                if (!File.Exists(db)) return false;
-                var stamp = File.GetLastWriteTimeUtc(db);
-                if (stamp == ghStamp) { pct = ghPct; when = ghWhen; return pct >= 0; }
-                byte[] bytes;
-                using (var f = new FileStream(db, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                { bytes = new byte[f.Length]; int o = 0; while (o < bytes.Length) { int n = f.Read(bytes, o, bytes.Length - o); if (n <= 0) break; o += n; } }
-                string t = Encoding.UTF8.GetString(bytes);
-                foreach (Match m in Regex.Matches(t, "\"battery/g733/percentage\"\\s*:\\s*\\{[^}]*?\"percentage\"\\s*:\\s*(\\d+)[^}]*?\"time\"\\s*:\\s*\"([^\"]+)\""))
-                {
-                    DateTime w;
-                    if (DateTime.TryParse(m.Groups[2].Value, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out w))
+                foreach (var file in new[] { db, db + "-wal" })
+                    try
                     {
-                        w = w.ToLocalTime();
-                        if (w > when) { when = w; pct = int.Parse(m.Groups[1].Value); }
+                        if (!File.Exists(file)) continue;
+                        using (var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) Newest(f, ref ghPct, ref ghWhen);
                     }
-                }
-                ghStamp = stamp; ghPct = pct; ghWhen = when;
-                return pct >= 0;
+                    catch { }
             }
-            catch { return false; }
+            pct = ghPct; when = ghWhen;
+            return pct >= 0;
+        }
+
+        // newest on-battery G733 entry in the file, read in small blocks because the log can be several MB
+        public static void Newest(Stream f, ref int pct, ref DateTime when)
+        {
+            const int Overlap = 1024;
+            var buf = new byte[65536]; int kept = 0, n;
+            while ((n = f.Read(buf, kept, buf.Length - kept)) > 0)
+            {
+                int len = kept + n;
+                string t = Encoding.ASCII.GetString(buf, 0, len);
+                if (t.IndexOf("battery/g733/percentage", StringComparison.Ordinal) >= 0)
+                    foreach (Match m in Regex.Matches(t, "\"battery/g733/percentage\"\\s*:\\s*\\{[^}]*?\"percentage\"\\s*:\\s*(\\d{1,3})\\b[^}]*?\"time\"\\s*:\\s*\"([^\"]+)\""))
+                    {
+                        DateTime w;
+                        if (m.Value.IndexOf("\"isCharging\": true", StringComparison.Ordinal) >= 0) continue;
+                        if (!DateTime.TryParse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out w)) continue;
+                        w = w.ToLocalTime();
+                        if (w > when) { when = w; pct = Math.Min(100, int.Parse(m.Groups[1].Value)); }
+                    }
+                kept = Math.Min(Overlap, len);
+                Buffer.BlockCopy(buf, len - kept, buf, 0, kept);
+            }
         }
     }
 
