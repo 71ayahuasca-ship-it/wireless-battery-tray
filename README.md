@@ -1,21 +1,28 @@
+![The popup above the Windows taskbar, showing AirPods, a controller, a mouse and a headset with their battery levels](docs/hero.png)
+
 # Wireless Battery Tray
 
-A tiny Windows tray app that shows the battery level of your wireless devices.
-Hover over the taskbar icon to see every connected device. You get a small alert
-when one drops to 10%.
+See the battery of your mouse, keyboard, headset, earbuds and controller from the Windows taskbar.
 
-![Popup](docs/popup.png)
+**[Download for Windows 10 / 11](../../releases/latest/download/DeviceBattery.zip)** · under 50 KB, free, no installer
 
-## Features
+- **Tray icon:** shows the lowest battery among your devices.
+- **Hover:** every connected device with its percentage and charging state.
+- **You choose:** right-click → *Choose devices* to pick which ones appear.
+- **Light and private:** about 1–3 MB of RAM and near-zero CPU. No internet, no telemetry, nothing leaves your PC.
+- **Starts with Windows**, and you can switch that off in the menu.
 
-- **One glance:** the tray icon shows the lowest battery among your devices.
-- **Hover popup:** a bar, the percentage and charging state for each connected device.
-- **Choose devices:** right-click → *Choose devices*. Only the devices you pick, and only while they are connected, are shown.
-- **Low-battery alert:** one small alert per device at 10% or lower. It re-arms after charging or above 25%.
-- **Light:** about 1–3 MB of RAM and near-zero CPU. No internet, no telemetry, nothing leaves your PC.
-- **Starts with Windows** (can be switched off in the menu).
+### Bluetooth or dongle? It tells you
 
-![Alert](docs/alert.png)
+![The same mouse shown twice: once on Bluetooth, once on its 2.4 GHz receiver](docs/connection.png)
+
+### One small alert when a battery runs low
+
+![A low battery alert above the taskbar: Legion M600s Mouse, 9%](docs/low-battery.png)
+
+One alert per device at 10% or lower. It re-arms after charging or above 25%.
+
+<sub>Images show the app's own windows with sample readings.</sub>
 
 ## Supported devices
 
